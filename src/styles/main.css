@@ -177,6 +177,11 @@ textarea {
   z-index: 1;
 }
 
+/* 周菜单需要盖住下方的周视图（否则会被同级的 .board 层叠上下文覆盖） */
+.frame > .topbar {
+  z-index: 20;
+}
+
 @keyframes frame-rise {
   from {
     opacity: 0;
