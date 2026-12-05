@@ -61,12 +61,8 @@ export function clonePeriods(periods = DEFAULT_PERIODS) {
 }
 
 export function defaultSchedule() {
-  const schedule = {}
-  for (let day = 0; day < 5; day += 1) {
-    schedule[slotKey(day, 'day')] = { name: '餐饮服务', note: '普通班', status: '已确认' }
-    schedule[slotKey(day, 'evening')] = { name: '前台收银', note: 'Lv.3', status: '已确认' }
-  }
-  return schedule
+  // 默认不填充任何示例安排，所有时段留空，由用户自行添加。
+  return {}
 }
 
 export function isValidTime(value) {
