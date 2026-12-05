@@ -1,0 +1,340 @@
+import fs from 'node:fs'
+import path from 'node:path'
+
+const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data')
+const STATE_FILE = path.join(DATA_DIR, 'state.json')
+const REMINDER_FILE = path.join(DATA_DIR, 'reminder.json')
+const SENT_FILE = path.join(DATA_DIR, 'sent-reminders.json')
+
+export const STATUSES = ['已确认', '待确认']
+
+const DEFAULT_PERIODS = [
+  { key: 'day', label: '日间', short: '日', start: '09:00', end: '17:00', tone: 'day' },
+  { key: 'evening', label: '傍晚', short: '晚', start: '17:30', end: '21:00', tone: 'evening' },
+  { key: 'night', label: '夜间', short: '夜', start: '21:00', end: '22:30', tone: 'night' },
+]
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
+const SLOT_KEY_RE = /^[0-6]\|(day|evening|night)$/
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+export class ValidationError extends Error {}
+
+function ensureDataDir() {
+  fs.mkdirSync(DATA_DIR, { recursive: true })
+}
+
+function readJson(file, fallback) {
+  try {
+    const raw = fs.readFileSync(file, 'utf8')
+    return JSON.parse(raw)
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      console.warn(`[store] 无法读取 ${file}：${error.message}`)
+    }
+    return fallback
+  }
+}
+
+function writeJson(file, value) {
+  ensureDataDir()
+  const tmp = `${file}.${process.pid}.tmp`
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+  fs.renameSync(tmp, file)
+  try {
+    fs.chmodSync(file, 0o600)
+  } catch {
+    /* 某些挂载文件系统不支持 chmod，保持可用即可。 */
+  }
+}
+
+function isValidTime(value) {
+  return typeof value === 'string' && TIME_RE.test(value)
+}
+
+function sanitizePeriods(input) {
+  if (!Array.isArray(input) || input.length !== DEFAULT_PERIODS.length) {
+    throw new ValidationError('时段设置格式不正确')
+  }
+  return DEFAULT_PERIODS.map((fallback) => {
+    const candidate = input.find((period) => period && period.key === fallback.key)
+    if (
+      !candidate ||
+      !isValidTime(candidate.start) ||
+      !isValidTime(candidate.end) ||
+      candidate.start >= candidate.end
+    ) {
+      throw new ValidationError(`「${fallback.label}」的时间无效，结束时间需要晚于开始时间`)
+    }
+    return { ...fallback, start: candidate.start, end: candidate.end }
+  })
+}
+
+function sanitizeSchedule(input) {
+  if (input == null) return {}
+  if (typeof input !== 'object' || Array.isArray(input)) {
+    throw new ValidationError('安排数据格式不正确')
+  }
+  const schedule = {}
+  for (const [key, item] of Object.entries(input)) {
+    if (!SLOT_KEY_RE.test(key)) continue
+    if (!item || typeof item.name !== 'string' || item.name.trim() === '') continue
+    schedule[key] = {
+      name: item.name.replace(/[\r\n]+/g, ' ').trim().slice(0, 20),
+      note:
+        typeof item.note === 'string'
+          ? item.note.replace(/[\r\n]+/g, ' ').trim().slice(0, 20)
+          : '',
+      status: STATUSES.includes(item.status) ? item.status : STATUSES[0],
+    }
+  }
+  return schedule
+}
+
+export function readState() {
+  const saved = readJson(STATE_FILE, null)
+  if (!saved) {
+    return {
+      initialised: false,
+      updatedAt: 0,
+      periods: DEFAULT_PERIODS.map((period) => ({ ...period })),
+      schedule: {},
+    }
+  }
+  let periods
+  try {
+    periods = sanitizePeriods(saved.periods)
+  } catch {
+    periods = DEFAULT_PERIODS.map((period) => ({ ...period }))
+  }
+  let schedule = {}
+  try {
+    schedule = sanitizeSchedule(saved.schedule)
+  } catch {
+    schedule = {}
+  }
+  return {
+    initialised: true,
+    updatedAt: Number(saved.updatedAt) || 0,
+    periods,
+    schedule,
+  }
+}
+
+export function saveState(input) {
+  const periods = sanitizePeriods(input?.periods)
+  const schedule = sanitizeSchedule(input?.schedule)
+  const record = {
+    version: 1,
+    updatedAt: Date.now(),
+    periods,
+    schedule,
+  }
+  writeJson(STATE_FILE, record)
+  return { initialised: true, ...record }
+}
+
+function parseBool(value) {
+  if (value === undefined) return null
+  return !['false', '0', 'no', 'off'].includes(String(value).toLowerCase())
+}
+
+function smtpFromEnv() {
+  const port = Number.parseInt(process.env.SMTP_PORT || '465', 10) || 465
+  const secureEnv = parseBool(process.env.SMTP_SECURE)
+  return {
+    host: process.env.SMTP_HOST || 'smtp.163.com',
+    port,
+    secure: secureEnv === null ? port === 465 : secureEnv,
+  }
+}
+
+const ENV_MAIL = {
+  get user() {
+    return (process.env.MAIL_USER || '').trim()
+  },
+  get pass() {
+    return process.env.MAIL_PASS || ''
+  },
+  get to() {
+    return (process.env.MAIL_TO || '').trim()
+  },
+  get fromName() {
+    return (process.env.MAIL_FROM_NAME || '').trim()
+  },
+}
+
+function readStoredReminder() {
+  const stored = readJson(REMINDER_FILE, {})
+  return stored && typeof stored === 'object' ? stored : {}
+}
+
+/**
+ * 服务端完整提醒配置（含授权码，仅服务端内部使用）。
+ * 环境变量提供默认值；页面上保存过的设置优先。
+ */
+export function readReminderConfig() {
+  const stored = readStoredReminder()
+  const smtp = smtpFromEnv()
+  const user = (typeof stored.user === 'string' && stored.user.trim()) || ENV_MAIL.user
+  const pass = (typeof stored.pass === 'string' && stored.pass) || ENV_MAIL.pass
+  const recipient =
+    (typeof stored.recipient === 'string' && stored.recipient.trim()) || ENV_MAIL.to
+  const fromName =
+    (typeof stored.fromName === 'string' && stored.fromName.trim().slice(0, 40)) ||
+    ENV_MAIL.fromName ||
+    '我的每周安排'
+  const envComplete = Boolean(ENV_MAIL.user && ENV_MAIL.pass && ENV_MAIL.to)
+  const enabled =
+    typeof stored.enabled === 'boolean' ? stored.enabled : envComplete
+  const leadMinutes = Number.isInteger(stored.leadMinutes)
+    ? Math.min(180, Math.max(0, stored.leadMinutes))
+    : 30
+
+  return {
+    enabled,
+    leadMinutes,
+    recipient,
+    user,
+    pass,
+    fromName,
+    ...smtp,
+    envConfigured: envComplete,
+    configured: Boolean(enabled && user && pass && recipient),
+  }
+}
+
+export function publicReminderConfig() {
+  const config = readReminderConfig()
+  return {
+    enabled: config.enabled,
+    leadMinutes: config.leadMinutes,
+    recipient: config.recipient,
+    user: config.user,
+    fromName: config.fromName,
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    hasPassword: Boolean(config.pass),
+    envConfigured: config.envConfigured,
+  }
+}
+
+export function parseRecipients(value) {
+  if (typeof value !== 'string') return []
+  return value
+    .split(/[,;，；\s]+/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function validateEmailList(value, { required, label }) {
+  const list = parseRecipients(value)
+  if (required && list.length === 0) {
+    throw new ValidationError(`请填写${label}`)
+  }
+  for (const address of list) {
+    if (address.length > 254 || !EMAIL_RE.test(address)) {
+      throw new ValidationError(`「${address}」不是有效的邮箱地址`)
+    }
+  }
+  return list.join(', ')
+}
+
+function cleanText(value, maxLength, label) {
+  if (typeof value !== 'string') return ''
+  const clean = value.replace(/[\r\n]+/g, ' ').trim()
+  if (clean.length > maxLength) {
+    throw new ValidationError(`${label}不能超过 ${maxLength} 个字符`)
+  }
+  return clean
+}
+
+export function saveReminderConfig(payload = {}) {
+  const next = { ...readStoredReminder() }
+
+  if (payload.enabled !== undefined) {
+    next.enabled = Boolean(payload.enabled)
+  }
+
+  if (payload.leadMinutes !== undefined) {
+    const lead = Number(payload.leadMinutes)
+    if (!Number.isInteger(lead) || lead < 0 || lead > 180) {
+      throw new ValidationError('提前提醒时间需要是 0 – 180 之间的整数分钟')
+    }
+    next.leadMinutes = lead
+  }
+
+  if (payload.recipient !== undefined) {
+    next.recipient = validateEmailList(payload.recipient, {
+      required: false,
+      label: '收件邮箱',
+    })
+  }
+
+  if (payload.user !== undefined) {
+    const user = cleanText(payload.user, 120, '发件邮箱')
+    if (user && !EMAIL_RE.test(user)) {
+      throw new ValidationError('发件邮箱格式不正确，请填写完整的 163 邮箱地址')
+    }
+    next.user = user
+  }
+
+  if (payload.fromName !== undefined) {
+    next.fromName = cleanText(payload.fromName, 40, '发件人名称')
+  }
+
+  if (payload.clearPassword === true) {
+    next.pass = ''
+  } else if (typeof payload.password === 'string' && payload.password.trim() !== '') {
+    if (payload.password.length > 200) {
+      throw new ValidationError('客户端授权码过长')
+    }
+    next.pass = payload.password.trim()
+  }
+
+  const envComplete = Boolean(ENV_MAIL.user && ENV_MAIL.pass && ENV_MAIL.to)
+  const effective = {
+    enabled: typeof next.enabled === 'boolean' ? next.enabled : envComplete,
+    recipient: (typeof next.recipient === 'string' ? next.recipient.trim() : '') || ENV_MAIL.to,
+    user: (typeof next.user === 'string' ? next.user.trim() : '') || ENV_MAIL.user,
+    pass: (typeof next.pass === 'string' && next.pass) || ENV_MAIL.pass,
+  }
+
+  if (effective.enabled) {
+    const recipients = validateEmailList(effective.recipient, {
+      required: true,
+      label: '收件邮箱',
+    })
+    if (!effective.user) {
+      throw new ValidationError('请填写发件 163 邮箱账号')
+    }
+    if (!effective.pass) {
+      throw new ValidationError('请填写 163 邮箱的客户端授权码')
+    }
+    if (payload.recipient !== undefined) {
+      next.recipient = recipients
+    }
+  }
+
+  writeJson(REMINDER_FILE, next)
+
+  return publicReminderConfig()
+}
+
+export function readSentLog() {
+  const log = readJson(SENT_FILE, {})
+  return log && typeof log === 'object' ? log : {}
+}
+
+export function writeSentLog(log) {
+  const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000
+  const pruned = {}
+  for (const [key, entry] of Object.entries(log)) {
+    const at = Number(entry?.at) || 0
+    if (at >= cutoff) pruned[key] = entry
+  }
+  writeJson(SENT_FILE, pruned)
+}
+
+export { DEFAULT_PERIODS }

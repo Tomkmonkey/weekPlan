@@ -1,0 +1,25 @@
+services:
+  weekly-plan:
+    build:
+      context: .
+    image: weekly-plan:latest
+    container_name: weekly-plan
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      DATA_DIR: /data
+      # 163 邮箱配置：可写在此处，也可复制 .env.example 为 .env 后填写
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASS: ${MAIL_PASS:-}
+      MAIL_TO: ${MAIL_TO:-}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME:-我的每周安排}
+      SMTP_HOST: ${SMTP_HOST:-smtp.163.com}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
+      APP_URL: ${APP_URL:-}
+    volumes:
+      - ./data:/data
+    security_opt:
+      - no-new-privileges:true
