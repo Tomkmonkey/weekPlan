@@ -123,7 +123,7 @@ onBeforeUnmount(() => window.clearTimeout(confirmTimer))
         </div>
       </div>
 
-      <p class="dlg-note">安排按星期重复，会同步到每一周的{{ context.weekday }}。</p>
+      <p class="dlg-note">安排仅保存到 {{ context.dayLabel }}，不会影响其他日期。</p>
 
       <footer class="dlg-actions">
         <button

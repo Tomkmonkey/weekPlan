@@ -10,7 +10,8 @@ export const STATUSES = ['已确认', '待确认']
 
 const STORAGE_KEY = 'weekly-plan:v1'
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
-const SLOT_KEY_RE = /^[0-6]\|(day|evening|night)$/
+const SLOT_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})\|(day|evening|night)$/
+const LEGACY_SLOT_KEY_RE = /^([0-6])\|(day|evening|night)$/
 
 export const pad2 = (n) => String(n).padStart(2, '0')
 
@@ -52,8 +53,26 @@ export function formatDayLabel(date) {
   return `${weekdayLabel(date)} ${formatMonthDay(date)}`
 }
 
-export function slotKey(dayIndex, periodKey) {
-  return `${dayIndex}|${periodKey}`
+export function slotKey(dateISO, periodKey) {
+  return `${dateISO}|${periodKey}`
+}
+
+function isValidSlotKey(key) {
+  const match = SLOT_KEY_RE.exec(key)
+  if (!match) return false
+  const [, year, month, day] = match
+  const date = new Date(Number(year), Number(month) - 1, Number(day))
+  return (
+    date.getFullYear() === Number(year) &&
+    date.getMonth() === Number(month) - 1 &&
+    date.getDate() === Number(day)
+  )
+}
+
+function migrateLegacyKey(key, weekStart) {
+  const match = LEGACY_SLOT_KEY_RE.exec(key)
+  if (!match) return null
+  return slotKey(toISO(addDays(weekStart, Number(match[1]))), match[2])
 }
 
 export function clonePeriods(periods = DEFAULT_PERIODS) {
@@ -106,10 +125,13 @@ export function loadState() {
     const periods = sanitizePeriods(data?.periods) ?? clonePeriods()
     const schedule = {}
     if (data?.schedule && typeof data.schedule === 'object') {
+      const weekStart = startOfWeek(new Date())
       for (const [key, item] of Object.entries(data.schedule)) {
-        if (!SLOT_KEY_RE.test(key)) continue
+        // 兼容旧版本按星期保存的数据：迁移到当前这一周的具体日期。
+        const normalizedKey = migrateLegacyKey(key, weekStart) ?? key
+        if (!isValidSlotKey(normalizedKey)) continue
         const clean = sanitizeItem(item)
-        if (clean) schedule[key] = clean
+        if (clean) schedule[normalizedKey] = clean
       }
     }
     return {

@@ -59,7 +59,7 @@ const days = computed(() =>
       isToday: iso === todayISO.value,
       slots: periods.value.map((period) => ({
         period,
-        item: schedule.value[slotKey(index, period.key)] ?? null,
+        item: schedule.value[slotKey(iso, period.key)] ?? null,
       })),
     }
   }),
@@ -156,7 +156,6 @@ function handleSelect({ dayIndex, dateISO, period, item }) {
     period,
     item: item ? { ...item } : null,
     dayLabel: `${WEEKDAY_LABELS[dayIndex]} ${formatMonthDay(fromISO(dateISO))}`,
-    weekday: WEEKDAY_LABELS[dayIndex],
   }
 }
 
@@ -166,7 +165,7 @@ function handleSave({ name, note, status }) {
   const cleanName = (name || '').trim()
   if (!cleanName) return
 
-  const key = slotKey(context.dayIndex, context.period.key)
+  const key = slotKey(context.dateISO, context.period.key)
   const wasEditing = Boolean(context.item)
   schedule.value = {
     ...schedule.value,
@@ -185,7 +184,7 @@ function handleRemove() {
   const context = editor.value
   if (!context) return
   const next = { ...schedule.value }
-  delete next[slotKey(context.dayIndex, context.period.key)]
+  delete next[slotKey(context.dateISO, context.period.key)]
   schedule.value = next
   persist()
   editor.value = null

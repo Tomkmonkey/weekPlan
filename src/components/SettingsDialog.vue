@@ -304,7 +304,7 @@ onMounted(loadReminder)
         <div class="switch-row">
           <span class="switch-copy">
             <span class="switch-title">启用邮件提醒</span>
-            <span class="switch-hint">服务端按本周安排在开始前发送邮件，每个时段提醒一次。</span>
+            <span class="switch-hint">服务端按每天的安排在开始前发送邮件，每个时段提醒一次。</span>
           </span>
           <button
             type="button"
@@ -384,7 +384,7 @@ onMounted(loadReminder)
         </p>
 
         <p class="notice notice--info">
-          服务端每分钟检查一次；提醒按星期重复的每周安排计算，同一时段同一天只发送一次。发送失败会在 10
+          服务端每分钟检查一次；提醒按具体日期的安排计算，同一天同一时段只发送一次。发送失败会在 10
           分钟后重试。
         </p>
 

@@ -2,7 +2,6 @@ import cron from 'node-cron'
 import { readReminderConfig, readSentLog, readState, writeSentLog } from './store.js'
 import { sendReminderEmail } from './mailer.js'
 
-const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 const RETRY_FAILED_AFTER_MS = 10 * 60 * 1000
 const SEND_WINDOW_GRACE_MS = 60 * 1000
 
@@ -30,12 +29,11 @@ export function collectDueReminders(now, state, config, sentLog = {}) {
 
   for (const dayOffset of [0, 1]) {
     const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset)
-    const weekdayIndex = (day.getDay() + 6) % 7
     const dayKey = dateKey(day)
 
     for (const period of state.periods) {
       if (!period || typeof period.start !== 'string') continue
-      const item = state.schedule?.[`${weekdayIndex}|${period.key}`]
+      const item = state.schedule?.[`${dayKey}|${period.key}`]
       if (!item) continue
 
       const { hours, minutes } = splitTime(period.start)
@@ -55,7 +53,7 @@ export function collectDueReminders(now, state, config, sentLog = {}) {
         continue
       }
 
-      const key = `${dayKey}|${weekdayIndex}|${period.key}`
+      const key = `${dayKey}|${period.key}`
       const record = sentLog[key]
       if (record) {
         if (record.status === 'sent') continue
@@ -70,7 +68,6 @@ export function collectDueReminders(now, state, config, sentLog = {}) {
         item,
         period,
         start,
-        weekdayLabel: WEEKDAY_LABELS[weekdayIndex],
         minutesLeft: Math.max(0, Math.round((start.getTime() - now.getTime()) / 60000)),
       })
     }

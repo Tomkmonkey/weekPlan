@@ -15,10 +15,67 @@ const DEFAULT_PERIODS = [
 ]
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
-const SLOT_KEY_RE = /^[0-6]\|(day|evening|night)$/
+const SLOT_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})\|(day|evening|night)$/
+const LEGACY_SLOT_KEY_RE = /^([0-6])\|(day|evening|night)$/
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export class ValidationError extends Error {}
+
+function pad2(value) {
+  return String(value).padStart(2, '0')
+}
+
+function dateKey(date) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`
+}
+
+function startOfWeek(input = new Date()) {
+  const date = new Date(input.getFullYear(), input.getMonth(), input.getDate())
+  const offset = (date.getDay() + 6) % 7
+  date.setDate(date.getDate() - offset)
+  return date
+}
+
+function addDays(date, days) {
+  const next = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  next.setDate(next.getDate() + days)
+  return next
+}
+
+function isValidSlotKey(key) {
+  const match = SLOT_KEY_RE.exec(key)
+  if (!match) return false
+  const [, year, month, day] = match
+  const date = new Date(Number(year), Number(month) - 1, Number(day))
+  return (
+    date.getFullYear() === Number(year) &&
+    date.getMonth() === Number(month) - 1 &&
+    date.getDate() === Number(day)
+  )
+}
+
+/**
+ * 旧版本按「星期几|时段」保存，迁移到当前这一周的具体日期。
+ */
+function migrateLegacySchedule(schedule, now = new Date()) {
+  if (!schedule || typeof schedule !== 'object' || Array.isArray(schedule)) {
+    return { schedule, changed: false }
+  }
+  const weekStart = startOfWeek(now)
+  const result = {}
+  let changed = false
+  for (const [key, item] of Object.entries(schedule)) {
+    const legacy = LEGACY_SLOT_KEY_RE.exec(key)
+    if (legacy) {
+      const date = addDays(weekStart, Number(legacy[1]))
+      result[`${dateKey(date)}|${legacy[2]}`] = item
+      changed = true
+    } else {
+      result[key] = item
+    }
+  }
+  return { schedule: result, changed }
+}
 
 function ensureDataDir() {
   fs.mkdirSync(DATA_DIR, { recursive: true })
@@ -77,7 +134,7 @@ function sanitizeSchedule(input) {
   }
   const schedule = {}
   for (const [key, item] of Object.entries(input)) {
-    if (!SLOT_KEY_RE.test(key)) continue
+    if (!isValidSlotKey(key)) continue
     if (!item || typeof item.name !== 'string' || item.name.trim() === '') continue
     schedule[key] = {
       name: item.name.replace(/[\r\n]+/g, ' ').trim().slice(0, 20),
@@ -92,7 +149,7 @@ function sanitizeSchedule(input) {
 }
 
 export function readState() {
-  const saved = readJson(STATE_FILE, null)
+  let saved = readJson(STATE_FILE, null)
   if (!saved) {
     return {
       initialised: false,
@@ -101,6 +158,17 @@ export function readState() {
       schedule: {},
     }
   }
+
+  const migration = migrateLegacySchedule(saved.schedule)
+  if (migration.changed) {
+    saved = { ...saved, schedule: migration.schedule, updatedAt: Date.now() }
+    try {
+      writeJson(STATE_FILE, saved)
+    } catch (error) {
+      console.warn(`[store] 旧数据迁移写入失败：${error.message}`)
+    }
+  }
+
   let periods
   try {
     periods = sanitizePeriods(saved.periods)
@@ -123,7 +191,8 @@ export function readState() {
 
 export function saveState(input) {
   const periods = sanitizePeriods(input?.periods)
-  const schedule = sanitizeSchedule(input?.schedule)
+  const migrated = migrateLegacySchedule(input?.schedule)
+  const schedule = sanitizeSchedule(migrated.schedule)
   const record = {
     version: 1,
     updatedAt: Date.now(),
