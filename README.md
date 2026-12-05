@@ -23,7 +23,7 @@ npm install
 # 终端 1：提醒服务 + API，http://localhost:3000
 npm run server
 
-# 终端 2：前端开发服务器，http://localhost:5173（/api 已代理到 3000）
+# 终端 2：前端开发服务器，http://localhost:5174（/api 已代理到 3000）
 npm run dev
 ```
 
@@ -40,7 +40,9 @@ npm start          # http://localhost:3000
 docker compose up -d --build
 ```
 
-打开 `http://<服务器 IP>:3000` 即可使用。
+打开 `http://<服务器 IP>:5173` 即可使用。
+
+> Docker 使用宿主机的 **5173** 端口，映射到容器内部的 3000 端口。如果 5173 已被占用，修改 `docker-compose.yml` 中的 `ports` 即可。
 
 常用命令：
 
@@ -87,7 +89,7 @@ MAIL_FROM_NAME=我的每周安排
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `PORT` | `3000` | 服务监听端口 |
+| `PORT` | `3000` | 服务监听端口（容器内部，宿主端口见 docker-compose.yml） |
 | `DATA_DIR` | `data`（容器内 `/data`） | 数据目录，存放状态、提醒配置与发送记录 |
 | `TZ` | `Asia/Shanghai` | 服务端时区，决定“今天/现在”的判断 |
 | `MAIL_USER` | – | 163 发件邮箱账号 |
