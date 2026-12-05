@@ -51,6 +51,7 @@ docker compose logs -f          # 查看日志（含提醒发送记录）
 docker compose ps               # 查看状态（含 healthcheck）
 docker compose up -d --build    # 更新代码后重建
 docker compose down             # 停止（./data 数据保留）
+git pull                        # 更新
 ```
 
 数据默认保存在项目目录下的 `./data`，重新部署不会丢失。建议定期备份该目录。
