@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer'
 import { parseRecipients } from './store.js'
+import { confirmLink } from './confirm.js'
 
 const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -81,7 +82,7 @@ function reminderParts(config, reminder) {
   return { dateLabel, leadText, subject }
 }
 
-function reminderHtml(config, reminder) {
+export function reminderHtml(config, reminder) {
   const { item, period, start, minutesLeft } = reminder
   const { dateLabel, leadText, subject } = reminderParts(config, reminder)
   const row = (label, value) => `
@@ -94,7 +95,14 @@ function reminderHtml(config, reminder) {
     ? row('备注', escapeHtml(item.note))
     : ''
   const timeRange = `${period.start} – ${period.end}`
-  const appUrl = /^https?:\/\//i.test(process.env.APP_URL || '') ? process.env.APP_URL : ''
+  const appUrl = config.appUrl || ''
+  const link = item.status === '已确认' ? '' : confirmLink(config.appUrl, reminder.key)
+  const confirmBlock = link
+    ? `<div style="margin-top:16px;padding:14px 16px;border-radius:12px;background:#fff8ed;border:1px solid #fbe2c4;">
+                  <p style="margin:0 0 10px;font-size:12px;line-height:1.7;color:#8a5b00;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">这个安排还是「待确认」，点一下即可确认。</p>
+                  <a href="${escapeHtml(link)}" style="display:inline-block;padding:9px 18px;border-radius:9px;background:#315eaa;color:#ffffff;font-size:13px;font-weight:500;text-decoration:none;font-family:'PingFang SC','Microsoft YaHei',sans-serif;">确认这个安排</a>
+                </div>`
+    : ''
   const intro =
     minutesLeft > 0
       ? `距离开始还有 <strong style="color:#315eaa;">${minutesLeft} 分钟</strong>，请提前安排时间。`
@@ -139,6 +147,7 @@ function reminderHtml(config, reminder) {
                   ${row('状态', escapeHtml(item.status))}
                   ${noteRow}
                 </table>
+                ${confirmBlock}
               </td>
             </tr>
             ${
@@ -175,6 +184,8 @@ function reminderText(config, reminder) {
     `状态：${item.status}`,
   ]
   if (item.note) lines.push(`备注：${item.note}`)
+  const link = item.status === '已确认' ? '' : confirmLink(config.appUrl, reminder.key)
+  if (link) lines.push('', `确认这个安排（状态改为「已确认」）：${link}`)
   lines.push('', '由「我的每周安排」自动发送，可在网页的「设置 → 邮件提醒」中调整或关闭。')
   return { subject, text: lines.join('\n') }
 }

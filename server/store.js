@@ -8,6 +8,9 @@ const SENT_FILE = path.join(DATA_DIR, 'sent-reminders.json')
 
 export const STATUSES = ['已确认', '待确认']
 
+// 新建安排默认「待确认」，由提醒邮件中的确认按钮改成「已确认」。
+export const DEFAULT_STATUS = '待确认'
+
 const DEFAULT_PERIODS = [
   { key: 'day', label: '日间', short: '日', start: '09:00', end: '17:00', tone: 'day' },
   { key: 'evening', label: '傍晚', short: '晚', start: '17:30', end: '21:00', tone: 'evening' },
@@ -142,7 +145,7 @@ function sanitizeSchedule(input) {
         typeof item.note === 'string'
           ? item.note.replace(/[\r\n]+/g, ' ').trim().slice(0, 20)
           : '',
-      status: STATUSES.includes(item.status) ? item.status : STATUSES[0],
+      status: STATUSES.includes(item.status) ? item.status : DEFAULT_STATUS,
     }
   }
   return schedule
@@ -203,9 +206,35 @@ export function saveState(input) {
   return { initialised: true, ...record }
 }
 
+/**
+ * 把某个时段的状态改成「已确认」，用于提醒邮件里的确认按钮。
+ */
+export function confirmSlot(slotKey) {
+  if (typeof slotKey !== 'string' || !isValidSlotKey(slotKey)) {
+    return { ok: false, reason: 'invalid' }
+  }
+  const state = readState()
+  const item = state.schedule?.[slotKey]
+  if (!item) return { ok: false, reason: 'missing' }
+  if (item.status === '已确认') return { ok: true, already: true, item }
+  const confirmed = { ...item, status: '已确认' }
+  saveState({ periods: state.periods, schedule: { ...state.schedule, [slotKey]: confirmed } })
+  return { ok: true, already: false, item: confirmed }
+}
+
 function parseBool(value) {
   if (value === undefined) return null
   return !['false', '0', 'no', 'off'].includes(String(value).toLowerCase())
+}
+
+/**
+ * 邮件里确认按钮需要绝对地址，只接受 http(s) 链接。
+ */
+export function normalizeAppUrl(value) {
+  const raw = String(value ?? '').trim()
+  if (!raw) return ''
+  if (!/^https?:\/\/[^\s]+$/i.test(raw)) return ''
+  return raw.replace(/\/+$/, '')
 }
 
 function smtpFromEnv() {
@@ -267,6 +296,7 @@ export function readReminderConfig() {
     user,
     pass,
     fromName,
+    appUrl: normalizeAppUrl(process.env.APP_URL) || normalizeAppUrl(stored.appUrl),
     ...smtp,
     envConfigured: envComplete,
     configured: Boolean(enabled && user && pass && recipient),
@@ -281,6 +311,7 @@ export function publicReminderConfig() {
     recipient: config.recipient,
     user: config.user,
     fromName: config.fromName,
+    appUrl: config.appUrl,
     host: config.host,
     port: config.port,
     secure: config.secure,
@@ -351,6 +382,14 @@ export function saveReminderConfig(payload = {}) {
 
   if (payload.fromName !== undefined) {
     next.fromName = cleanText(payload.fromName, 40, '发件人名称')
+  }
+
+  if (payload.appUrl !== undefined) {
+    const raw = String(payload.appUrl ?? '').trim()
+    if (raw && !normalizeAppUrl(raw)) {
+      throw new ValidationError('网页访问地址需要以 http:// 或 https:// 开头')
+    }
+    next.appUrl = normalizeAppUrl(raw)
   }
 
   if (payload.clearPassword === true) {

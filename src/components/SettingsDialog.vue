@@ -52,6 +52,8 @@ const reminder = reactive({
   recipient: '',
   user: '',
   fromName: '我的每周安排',
+  // 邮件里「确认这个安排」按钮需要网页的绝对地址，这里静默保存当前网页地址（或环境变量 APP_URL）。
+  appUrl: '',
   password: '',
   hasPassword: false,
   envConfigured: false,
@@ -87,6 +89,8 @@ async function loadReminder() {
     reminder.recipient = data.recipient || ''
     reminder.user = data.user || ''
     reminder.fromName = data.fromName || '我的每周安排'
+    reminder.appUrl =
+      data.appUrl || (typeof window !== 'undefined' ? window.location.origin : '')
     reminder.hasPassword = Boolean(data.hasPassword)
     reminder.envConfigured = Boolean(data.envConfigured)
     reminder.password = ''
@@ -135,6 +139,8 @@ async function handleSaveReminder() {
       recipient: reminder.recipient.trim(),
       user: reminder.user.trim(),
       fromName: reminder.fromName.trim(),
+      appUrl:
+        reminder.appUrl || (typeof window !== 'undefined' ? window.location.origin : ''),
     }
     if (reminder.password) payload.password = reminder.password
 

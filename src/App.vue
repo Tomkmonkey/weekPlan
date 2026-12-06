@@ -7,6 +7,7 @@ import SettingsDialog from './components/SettingsDialog.vue'
 import { fetchState, putState } from './lib/api'
 import {
   DEFAULT_PERIODS,
+  DEFAULT_STATUS,
   STATUSES,
   WEEKDAY_LABELS,
   addDays,
@@ -130,6 +131,11 @@ function handleServerOnline() {
   if (!serverOnline.value) syncWithServer()
 }
 
+// 在邮件里确认后，切回网页时同步一次服务端状态，避免旧数据覆盖「已确认」。
+function handleVisibilityChange() {
+  if (document.visibilityState === 'visible') syncWithServer()
+}
+
 function handleNavigate(offset) {
   weekStart.value = addDays(weekStart.value, offset * 7)
 }
@@ -172,7 +178,7 @@ function handleSave({ name, note, status }) {
     [key]: {
       name: cleanName.slice(0, 20),
       note: (note || '').trim().slice(0, 20),
-      status: STATUSES.includes(status) ? status : STATUSES[0],
+      status: STATUSES.includes(status) ? status : DEFAULT_STATUS,
     },
   }
   persist()
@@ -198,11 +204,15 @@ function handleSettingsSave(nextPeriods) {
   showToast('时间设置已保存')
 }
 
-onMounted(syncWithServer)
+onMounted(() => {
+  syncWithServer()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
+})
 
 onBeforeUnmount(() => {
   window.clearTimeout(toastTimer)
   window.clearTimeout(syncTimer)
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 

@@ -8,6 +8,9 @@ export const DEFAULT_PERIODS = Object.freeze([
 
 export const STATUSES = ['已确认', '待确认']
 
+// 新建安排默认「待确认」，确认动作在提醒邮件里完成。
+export const DEFAULT_STATUS = '待确认'
+
 const STORAGE_KEY = 'weekly-plan:v1'
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
 const SLOT_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})\|(day|evening|night)$/
@@ -94,7 +97,7 @@ function sanitizeItem(item) {
   return {
     name: item.name.trim().slice(0, 20),
     note,
-    status: STATUSES.includes(item.status) ? item.status : STATUSES[0],
+    status: STATUSES.includes(item.status) ? item.status : DEFAULT_STATUS,
   }
 }
 

@@ -4,12 +4,19 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   ValidationError,
+  confirmSlot,
   publicReminderConfig,
   readReminderConfig,
   readState,
   saveReminderConfig,
   saveState,
 } from './store.js'
+import {
+  formatDateLabel,
+  isValidConfirmToken,
+  parseSlotKey,
+  renderConfirmPage,
+} from './confirm.js'
 import { sendTestEmail } from './mailer.js'
 import { startScheduler, stopScheduler } from './reminders.js'
 
@@ -20,6 +27,7 @@ const PORT = Number(process.env.PORT) || 3000
 const app = express()
 app.disable('x-powered-by')
 app.use(express.json({ limit: '512kb' }))
+app.use(express.urlencoded({ extended: false, limit: '16kb' }))
 
 app.get('/api/health', (req, res) => {
   res.json({
@@ -94,10 +102,112 @@ app.post('/api/reminder/test', async (req, res) => {
   }
 })
 
+/* ----------------------- 邮件里的「确认安排」 ----------------------- */
+
+const SLOT_STATUS_CONFIRMED = '已确认'
+
+function slotDetails(state, slotKey) {
+  const parts = parseSlotKey(slotKey)
+  if (!parts) return null
+  const item = state.schedule?.[slotKey]
+  if (!item) return null
+  const period = (state.periods || []).find((entry) => entry && entry.key === parts.periodKey)
+  if (!period) return null
+  const details = [
+    ['安排', item.name],
+    ['日期', formatDateLabel(parts.date)],
+    ['时段', `${period.label} ${period.start} – ${period.end}`],
+    ['状态', item.status],
+  ]
+  if (item.note) details.push(['备注', item.note])
+  return { item, details }
+}
+
+function sendConfirmPage(res, status, view) {
+  res
+    .status(status)
+    .type('html')
+    .send(renderConfirmPage({ ...view, appUrl: readReminderConfig().appUrl }))
+}
+
+function invalidLinkPage(res, status = 400) {
+  sendConfirmPage(res, status, {
+    kind: 'error',
+    heading: '确认链接无效',
+    message: '这个链接无法使用，可能是链接不完整。请打开网页，在对应的安排里手动确认。',
+  })
+}
+
+app.get('/api/confirm', (req, res) => {
+  const slotKey = typeof req.query.slot === 'string' ? req.query.slot : ''
+  const token = typeof req.query.token === 'string' ? req.query.token : ''
+  if (!isValidConfirmToken(slotKey, token)) {
+    invalidLinkPage(res)
+    return
+  }
+
+  const details = slotDetails(readState(), slotKey)
+  if (!details) {
+    sendConfirmPage(res, 404, {
+      kind: 'error',
+      heading: '安排不存在',
+      message: '这个安排可能已经被删除，或者所在日期已经被清理。',
+    })
+    return
+  }
+
+  if (details.item.status === SLOT_STATUS_CONFIRMED) {
+    sendConfirmPage(res, 200, {
+      kind: 'done',
+      heading: '这个安排已经确认过了',
+      message: '无需重复操作，网页里的状态已经是「已确认」。',
+      details: details.details,
+    })
+    return
+  }
+
+  sendConfirmPage(res, 200, {
+    kind: 'form',
+    heading: '确认这个安排？',
+    message: '确认后，这个安排的状态会变成「已确认」，网页里的状态也会同步更新。',
+    details: details.details,
+    slotKey,
+    token,
+  })
+})
+
+app.post('/api/confirm', (req, res) => {
+  const body = req.body || {}
+  const slotKey = typeof body.slot === 'string' ? body.slot : ''
+  const token = typeof body.token === 'string' ? body.token : ''
+  if (!isValidConfirmToken(slotKey, token)) {
+    invalidLinkPage(res)
+    return
+  }
+
+  const result = confirmSlot(slotKey)
+  if (!result.ok) {
+    sendConfirmPage(res, 404, {
+      kind: 'error',
+      heading: '安排不存在',
+      message: '这个安排可能已经被删除，或者所在日期已经被清理。',
+    })
+    return
+  }
+
+  sendConfirmPage(res, 200, {
+    kind: 'done',
+    heading: result.already ? '这个安排已经确认过了' : '安排已确认',
+    message: result.already
+      ? '无需重复操作，网页里的状态已经是「已确认」。'
+      : '状态已改为「已确认」，网页刷新后即可看到。',
+    details: slotDetails(readState(), slotKey)?.details ?? [],
+  })
+})
+
 app.use('/api', (req, res) => {
   res.status(404).json({ error: '接口不存在' })
 })
-
 function sendIndex(res) {
   const indexFile = path.join(DIST, 'index.html')
   if (!fs.existsSync(indexFile)) {

@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import AppModal from './AppModal.vue'
-import { STATUSES } from '../lib/schedule'
+import { DEFAULT_STATUS, STATUSES } from '../lib/schedule'
 
 const props = defineProps({
   context: { type: Object, required: true },
@@ -13,7 +13,7 @@ const isEditing = computed(() => Boolean(props.context.item))
 const form = ref({
   name: props.context.item?.name ?? '',
   note: props.context.item?.note ?? '',
-  status: props.context.item?.status ?? STATUSES[0],
+  status: props.context.item?.status ?? DEFAULT_STATUS,
 })
 const canSave = computed(() => form.value.name.trim().length > 0)
 
